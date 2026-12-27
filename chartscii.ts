@@ -123,7 +123,7 @@ function resolveSeriesColors(
         return Array.from({ length: seriesCount }, (_, i) => color[i]);
     }
     if (isStatusColorMap(color)) {
-        return Array.from({ length: seriesCount }, () => undefined);
+        return Array.from({ length: seriesCount }, (): undefined => undefined);
     }
     return Array.from({ length: seriesCount }, () => color as string | Gradient | undefined);
 }

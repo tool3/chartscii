@@ -1,7 +1,15 @@
 import { Gradient } from '../types/types';
+import {
+    ansi256ToRgb as grftiAnsi256ToRgb,
+    gradient as grftiGradient,
+    mixRgb,
+    tryParseRgb,
+} from 'grfti';
 
 export type ThemeColors = Record<string, string | Record<string, string>>;
 
+// chartscii's `green` predates the CSS palette and means pure green, not CSS #008000,
+// so this table is consulted before grfti's.
 export const NAMED_COLORS: Record<string, [number, number, number]> = {
     red: [255, 0, 0],
     green: [0, 255, 0],
@@ -48,61 +56,37 @@ export function isGradient(color: any): color is Gradient {
 }
 
 /**
- * Parse a gradient string into a Gradient object.
+ * Parse a gradient string into a Gradient object, via grfti.
+ *
  * Format: "gradient(color1,color2,...:option1:option2:...)"
  *
- * Examples:
- *   - "gradient(pink,cyan)" - Simple two-color gradient
- *   - "gradient(pink,cyan:reverse)" - Reversed gradient
- *   - "gradient(red,yellow,green:vertical)" - Vertical 3-color gradient
- *   - "gradient(#FF0000,#00FF00:diagonal:reverse)" - Hex colors with options
- *
- * Options:
- *   - horizontal/vertical/diagonal: gradient direction
- *   - reverse/reversed: reverse the gradient
+ * Colours may be names, hex, `rgb()`, `hsl()`, `oklch()`, ANSI escapes or a grfti
+ * preset name; options are any grfti flag (direction, reverse, interpolation space).
+ * Colour tokens are kept exactly as written so theme lookups still apply.
  */
 export function parseGradient(value: string): Gradient | string {
-    if (!value.startsWith('gradient(') || !value.endsWith(')')) {
+    if (!isGradientString(value)) return value;
+
+    try {
+        const parsed = grftiGradient(value);
+        const direction = value.match(/:\s*(horizontal|vertical|diagonal)\s*(?=[:)]|\s*$)/i);
+        const reverse = /:\s*(reverse|reversed|rev|r)\s*(?=[:)]|\s*$)/i.test(value);
+
+        // grfti bakes `:reverse` into stop order; chartscii's formatters flip the
+        // sample position instead, and the two round differently on exact halves.
+        const stops = reverse ? [...parsed.stops].reverse() : parsed.stops;
+
+        return {
+            type: 'gradient',
+            colors: stops.map((stop) => stop.source ?? stop.color.hex),
+            ...(direction ? { direction: direction[1].toLowerCase() as Gradient['direction'] } : {}),
+            ...(reverse ? { reverse: true } : {})
+        };
+    } catch {
         return value;
     }
-
-    // Extract content inside gradient()
-    const content = value.slice(9, -1); // Remove "gradient(" and ")"
-    if (!content) {
-        return value;
-    }
-
-    const parts = content.split(':');
-    const colorsPart = parts[0];
-    const options = parts.slice(1);
-
-    const colors = colorsPart.split(',').map(c => c.trim()).filter(c => c.length > 0);
-
-    if (colors.length === 0) {
-        return value;
-    }
-
-    const gradient: Gradient = {
-        type: 'gradient',
-        colors
-    };
-
-    for (const opt of options) {
-        const trimmed = opt.trim().toLowerCase();
-        if (trimmed === 'horizontal' || trimmed === 'vertical' || trimmed === 'diagonal') {
-            gradient.direction = trimmed;
-        } else if (trimmed === 'reverse' || trimmed === 'reversed') {
-            gradient.reverse = true;
-        }
-    }
-
-    return gradient;
 }
 
-/**
- * Normalize a color value - if it's a gradient string, parse it into a Gradient object.
- * Otherwise return as-is.
- */
 export function normalizeColor(color: string | Gradient | undefined): string | Gradient | undefined {
     if (typeof color === 'string' && isGradientString(color)) {
         return parseGradient(color);
@@ -110,103 +94,18 @@ export function normalizeColor(color: string | Gradient | undefined): string | G
     return color;
 }
 
-// Convert 256-color index to RGB
-// Based on the standard 256-color palette
-function ansi256ToRgb(index: number): [number, number, number] {
-    // Standard colors (0-15)
-    if (index < 16) {
-        const standard: [number, number, number][] = [
-            [0, 0, 0],       // 0: black
-            [128, 0, 0],     // 1: red
-            [0, 128, 0],     // 2: green
-            [128, 128, 0],   // 3: yellow
-            [0, 0, 128],     // 4: blue
-            [128, 0, 128],   // 5: magenta
-            [0, 128, 128],   // 6: cyan
-            [192, 192, 192], // 7: white
-            [128, 128, 128], // 8: bright black (gray)
-            [255, 0, 0],     // 9: bright red
-            [0, 255, 0],     // 10: bright green
-            [255, 255, 0],   // 11: bright yellow
-            [0, 0, 255],     // 12: bright blue
-            [255, 0, 255],   // 13: bright magenta
-            [0, 255, 255],   // 14: bright cyan
-            [255, 255, 255], // 15: bright white
-        ];
-        return standard[index];
-    }
-
-    // 216-color cube (16-231)
-    if (index < 232) {
-        const i = index - 16;
-        const r = Math.floor(i / 36);
-        const g = Math.floor((i % 36) / 6);
-        const b = i % 6;
-        return [
-            r === 0 ? 0 : 55 + r * 40,
-            g === 0 ? 0 : 55 + g * 40,
-            b === 0 ? 0 : 55 + b * 40
-        ];
-    }
-
-    // Grayscale (232-255)
-    const gray = (index - 232) * 10 + 8;
-    return [gray, gray, gray];
-}
-
 export function extractRgbFromAnsi(ansiCode: string): [number, number, number] | null {
-    // Try RGB format first: \x1b[38;2;R;G;Bm
-    const rgbMatch = ansiCode.match(/\x1b\[38;2;(\d+);(\d+);(\d+)m/);
-    if (rgbMatch) {
-        return [parseInt(rgbMatch[1], 10), parseInt(rgbMatch[2], 10), parseInt(rgbMatch[3], 10)];
-    }
-
-    // Try 256-color format: \x1b[38;5;Xm
-    const ansi256Match = ansiCode.match(/\x1b\[38;5;(\d+)m/);
-    if (ansi256Match) {
-        return ansi256ToRgb(parseInt(ansi256Match[1], 10));
-    }
-
-    // Try basic ANSI colors: \x1b[30-37m or \x1b[90-97m
-    const basicMatch = ansiCode.match(/\x1b\[(\d+)m/);
-    if (basicMatch) {
-        const code = parseInt(basicMatch[1], 10);
-        // Basic foreground colors (30-37)
-        if (code >= 30 && code <= 37) {
-            return ansi256ToRgb(code - 30);
-        }
-        // Bright foreground colors (90-97)
-        if (code >= 90 && code <= 97) {
-            return ansi256ToRgb(code - 90 + 8);
-        }
-    }
-
-    return null;
+    const parsed = tryParseRgb(ansiCode);
+    return parsed === undefined ? null : [parsed.r, parsed.g, parsed.b];
 }
 
 export function parseColorToRgb(color: string, themeColors?: ThemeColors): [number, number, number] {
-    if (color.startsWith('#')) {
-        const hex = color.slice(1);
-        if (hex.length === 3) {
-            return [
-                parseInt(hex[0] + hex[0], 16),
-                parseInt(hex[1] + hex[1], 16),
-                parseInt(hex[2] + hex[2], 16)
-            ];
-        }
-        return [
-            parseInt(hex.slice(0, 2), 16),
-            parseInt(hex.slice(2, 4), 16),
-            parseInt(hex.slice(4, 6), 16)
-        ];
-    }
-
     if (color.startsWith('\x1b[')) {
         const rgb = extractRgbFromAnsi(color);
         if (rgb) return rgb;
     }
 
-    if (themeColors) {
+    if (themeColors && !color.startsWith('#')) {
         const themeColor = themeColors[color.toLowerCase()];
         if (typeof themeColor === 'string') {
             const rgb = extractRgbFromAnsi(themeColor);
@@ -217,7 +116,8 @@ export function parseColorToRgb(color: string, themeColors?: ThemeColors): [numb
     const named = NAMED_COLORS[color.toLowerCase()];
     if (named) return named;
 
-    return [255, 255, 255];
+    const parsed = tryParseRgb(color);
+    return parsed === undefined ? [255, 255, 255] : [parsed.r, parsed.g, parsed.b];
 }
 
 export function interpolateRgb(
@@ -225,11 +125,13 @@ export function interpolateRgb(
     color2: [number, number, number],
     t: number
 ): [number, number, number] {
-    return [
-        Math.round(color1[0] + (color2[0] - color1[0]) * t),
-        Math.round(color1[1] + (color2[1] - color1[1]) * t),
-        Math.round(color1[2] + (color2[2] - color1[2]) * t)
-    ];
+    const mixed = mixRgb(
+        { r: color1[0], g: color1[1], b: color1[2], alpha: 1 },
+        { r: color2[0], g: color2[1], b: color2[2], alpha: 1 },
+        t,
+        'rgb'
+    );
+    return [mixed.r, mixed.g, mixed.b];
 }
 
 export function getColorAtPosition(gradient: Gradient, position: number, themeColors?: ThemeColors): [number, number, number] {
@@ -259,15 +161,14 @@ export function applyGradientToText(text: string, gradient: Gradient, themeColor
         return `\x1b[38;2;${r};${g};${b}m${text}\x1b[0m`;
     }
 
-    let result = '';
-    for (let i = 0; i < chars.length; i++) {
-        let position = chars.length > 1 ? i / (chars.length - 1) : 0;
-        if (gradient.reverse) position = 1 - position;
-        const [r, g, b] = getColorAtPosition(gradient, position, themeColors);
-        result += `\x1b[38;2;${r};${g};${b}m${chars[i]}\x1b[39m`;
-    }
-
-    return result;
+    return chars
+        .map((char, index) => {
+            const base = chars.length > 1 ? index / (chars.length - 1) : 0;
+            const position = gradient.reverse ? 1 - base : base;
+            const [r, g, b] = getColorAtPosition(gradient, position, themeColors);
+            return `\x1b[38;2;${r};${g};${b}m${char}\x1b[39m`;
+        })
+        .join('');
 }
 
 export function interpolateGradientColor(gradient: Gradient, index: number, total: number, themeColors?: ThemeColors): string {
@@ -280,3 +181,5 @@ export function interpolateGradientColor(gradient: Gradient, index: number, tota
 
     return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
 }
+
+export { grftiAnsi256ToRgb as ansi256ToRgb };

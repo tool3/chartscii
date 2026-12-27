@@ -26,7 +26,7 @@
     "./dist"
   ],
   "scripts": {
-    "build": "tsup",
+    "build": "tsdown",
     "test": "vitest run",
     "print": "node -e \"const keys = require('./snapshots/index.test'); Object.keys(keys).map(key => console.log(key + '\\n' + keys[key].join('\\n'))) \" ",
     "print:tests": "node -e \"const fs = require('fs'); const path = require('path'); const dir = './tests/snapshots'; fs.readdirSync(dir).filter(f => f.endsWith('.json')).forEach(file => { console.log('\\n=== ' + file + ' ===\\n'); const data = require(path.join(process.cwd(), dir, file)); Object.keys(data).forEach(key => console.log(key + '\\n' + data[key].join('\\n'))); });\"",
@@ -43,15 +43,15 @@
   "sideEffects": false,
   "devDependencies": {
     "@types/node": "^25.6.0",
-    "dvd": "file:../dvd",
-    "shellfie": "^2.4.4",
+    "shellfie": "^2.5.0",
     "snaptdout": "^2.1.0",
     "ts-node": "10.9.2",
-    "tsup": "^8.5.1",
-    "typescript": "5.4.5",
-    "vitest": "^4.0.18"
+    "tsdown": "^0.23.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
+    "grfti": "^0.5.0",
     "styl3": "3.1.1"
   }
 }
